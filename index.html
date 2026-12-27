@@ -168,6 +168,7 @@ input[type=range]{flex:1}
       <div class="dimlabel">题型</div>
       <div class="dimrow" id="dimType"></div>
       <button class="btn startbtn" onclick="startSel()">开始练习</button>
+      <button class="btn ghost startbtn" id="quizResumeBtn" style="display:none" onclick="resumeSession()">继续上次练习</button>
       <p class="hint" style="margin-top:10px">先选章节范围，再选题型，两个维度组合成你的练习队列。</p>
     </div>
     <div class="card" id="quizQuizCard" style="display:none">
@@ -177,6 +178,8 @@ input[type=range]{flex:1}
       <div id="quizOpts"></div>
       <button class="btn" id="quizSubmitBtn" onclick="submitAns()">提交</button>
       <button class="btn ghost" id="quizNextBtn" style="display:none" onclick="nextQ()">下一题</button>
+      <button class="btn ghost" id="quizSaveExitBtn" onclick="saveExit()">保存进度并退出</button>
+      <button class="btn ghost" id="quizExitBtn" onclick="discardExit()">不保存直接退出</button>
       <div class="expl" id="quizExpl" style="display:none"></div>
       <div class="knsrc" id="quizSrc" style="display:none"></div>
     </div>
@@ -197,6 +200,7 @@ input[type=range]{flex:1}
       <div class="dimlabel">题型</div>
       <div class="dimrow" id="edimType"></div>
       <button class="btn startbtn" onclick="startErrSel()">开始错题重练</button>
+      <button class="btn ghost startbtn" id="errResumeBtn" style="display:none" onclick="resumeSession()">继续上次错题重练</button>
       <p class="hint" style="margin-top:10px">只从你答错过的题目中抽题；做对一次后该题仍保留在错题池，直至掌握度变绿。</p>
     </div>
     <div class="card" id="errListCard">
@@ -210,6 +214,8 @@ input[type=range]{flex:1}
       <div id="errOpts"></div>
       <button class="btn" id="errSubmitBtn" onclick="submitAns()">提交</button>
       <button class="btn ghost" id="errNextBtn" style="display:none" onclick="nextQ()">下一题</button>
+      <button class="btn ghost" id="errSaveExitBtn" onclick="saveExit()">保存进度并退出</button>
+      <button class="btn ghost" id="errExitBtn" onclick="discardExit()">不保存直接退出</button>
       <div class="expl" id="errExpl" style="display:none"></div>
       <div class="knsrc" id="errSrc" style="display:none"></div>
     </div>
@@ -325,8 +331,8 @@ function show(v){
     document.getElementById('tab-'+x).classList.toggle('on', x===v);
   });
   if(v==='chart'){ buildChartNav(); drawChart(); }
-  if(v==='quiz') refreshStats();
-  if(v==='err'){ refreshErrStats(); refreshErrList(); }
+  if(v==='quiz'){ refreshStats(); refreshResume(); }
+  if(v==='err'){ refreshErrStats(); refreshErrList(); refreshResume(); }
   if(v==='list') buildListNav();
 }
 
@@ -367,7 +373,7 @@ function filterQ(list, chSel, typeSel){
 }
 
 /* ---------- 刷题 ---------- */
-let queue = [], qi = 0, cur = null, sel = [], curPrefix = '';
+let queue = [], qi = 0, cur = null, sel = [], curPrefix = '', answered = false;
 function refreshStats(){
   let r=0,w=0; Object.values(rec).forEach(s=>{r+=s.right; w+=s.wrong});
   document.getElementById('stTotal').textContent = QUESTIONS.length;
@@ -391,6 +397,7 @@ function startErrSel(){
 }
 function beginSession(list, prefix){
   queue = list; qi = 0; curPrefix = prefix;
+  localStorage.removeItem(SESS_KEY); refreshResume();
   document.getElementById(prefix+'ModeCard').style.display='none';
   document.getElementById(prefix+'DoneCard').style.display='none';
   document.getElementById(prefix+'QuizCard').style.display='block';
@@ -398,7 +405,7 @@ function beginSession(list, prefix){
 }
 function showQ(){
   const p = curPrefix;
-  cur = queue[qi]; sel = [];
+  cur = queue[qi]; sel = []; answered = false;
   const typeLabel = cur.type==='single'?'单选题':(cur.type==='judge'?'判断题':'多选题');
   document.getElementById(p+'Type').textContent = typeLabel + ` · ${qi+1}/${queue.length}`;
   const kn = knById(cur.knId);
@@ -431,26 +438,14 @@ function submitAns(prefix){
   rec[cur.knId] = s; saveRec(); refreshStats(); refreshErrStats();
   if(curPrefix==='err'){ errMark[cur.qid] = ok ? 'pass' : 'fail'; saveErrMaps(); refreshErrList(); refreshErrStats(); }
   else if(!ok){ if(errRemoved[cur.qid]) delete errRemoved[cur.qid]; delete errMark[cur.qid]; saveErrMaps(); refreshErrList(); refreshErrStats(); }
-  [...document.getElementById(p+'Opts').children].forEach((d,i)=>{
-    d.classList.remove('sel');
-    if(cur.answer.includes(i)) d.classList.add('right');
-    else if(sel.includes(i)) d.classList.add('wrongp');
-  });
-  document.getElementById(p+'SubmitBtn').disabled=true;
-  document.getElementById(p+'NextBtn').style.display='inline-block';
-  const e = document.getElementById(p+'Expl');
-  e.style.display='block';
-  e.innerHTML = (ok?'<b style="color:var(--green)">✔ 答对了</b>':'<b style="color:var(--red)">✘ 答错了</b>') + '　' + cur.expl;
-  if(curPrefix==='err') e.innerHTML += ok ? ' <span class="tagpass">你过关！</span>' : ' <span class="tagfail">该罚！</span>';
-  const kn = knById(cur.knId);
-  const src = document.getElementById(p+'Src');
-  src.style.display='block';
-  src.innerHTML = '<div class="path">源知识点 · '+kn.path+' · '+mColor(cur.knId)[1]+'（测试'+(knStat(cur.knId).right+knStat(cur.knId).wrong)+'次）</div>'+kn.text;
+  answered = true;
+  paintAnswered(p, ok);
 }
 function nextQ(prefix){
   const p = prefix || curPrefix;
   qi++;
   if(qi >= queue.length){
+    clearSess();
     document.getElementById(p+'QuizCard').style.display='none';
     document.getElementById(p+'DoneCard').style.display='block';
     let r=0,w=0; Object.values(rec).forEach(s=>{r+=s.right; w+=s.wrong});
@@ -464,7 +459,77 @@ function backHome(){
     document.getElementById(p+'DoneCard').style.display='none';
     document.getElementById(p+'ModeCard').style.display='block';
   });
+  refreshResume();
 }
+/* ---------- 进度保存 / 继续上次练习 ---------- */
+const SESS_KEY = LS + '_sess';
+function loadSess(){ try{ return JSON.parse(localStorage.getItem(SESS_KEY)) || null; }catch(e){ return null; } }
+function clearSess(){ localStorage.removeItem(SESS_KEY); refreshResume(); }
+function refreshResume(){
+  const s = loadSess();
+  ['quiz','err'].forEach(p=>{
+    const b = document.getElementById(p + 'ResumeBtn');
+    if(!b) return;
+    if(s && s.p === p && s.qids && s.qids.length){
+      b.style.display = 'inline-block';
+      b.textContent = '继续上次练习（第' + Math.min(s.qi + 1, s.qids.length) + '/' + s.qids.length + '题）';
+    } else b.style.display = 'none';
+  });
+}
+function saveExit(){
+  localStorage.setItem(SESS_KEY, JSON.stringify({
+    p: curPrefix, qids: queue.map(q=>q.qid), qi: qi,
+    answered: answered, sel: answered ? sel.slice() : []
+  }));
+  refreshResume();
+  backHome();
+  alert('当前进度已保存，可点击「继续上次练习」接着做');
+}
+function discardExit(){
+  const s = loadSess();
+  if(s && s.p === curPrefix) localStorage.removeItem(SESS_KEY);
+  refreshResume();
+  backHome();
+}
+function paintAnswered(p, ok){
+  [...document.getElementById(p + 'Opts').children].forEach((d,i)=>{
+    d.classList.remove('sel');
+    if(cur.answer.includes(i)) d.classList.add('right');
+    else if(sel.includes(i)) d.classList.add('wrongp');
+  });
+  document.getElementById(p + 'SubmitBtn').disabled = true;
+  document.getElementById(p + 'NextBtn').style.display = 'inline-block';
+  const e = document.getElementById(p + 'Expl');
+  e.style.display = 'block';
+  e.innerHTML = (ok ? '<b style="color:var(--green)">✔ 答对了</b>' : '<b style="color:var(--red)">✘ 答错了</b>') + '　' + cur.expl;
+  if(curPrefix === 'err') e.innerHTML += ok ? ' <span class="tagpass">你过关！</span>' : ' <span class="tagfail">该罚！</span>';
+  const kn = knById(cur.knId);
+  const src = document.getElementById(p + 'Src');
+  src.style.display = 'block';
+  src.innerHTML = '<div class="path">源知识点 · ' + kn.path + ' · ' + mColor(cur.knId)[1] + '（测试' + (knStat(cur.knId).right + knStat(cur.knId).wrong) + '次）</div>' + kn.text;
+}
+function resumeSession(){
+  const s = loadSess();
+  if(!s) return;
+  const qmap = {}; QUESTIONS.forEach(q=>{ qmap[q.qid] = q; });
+  const list = s.qids.map(id=>qmap[id]).filter(Boolean);
+  if(!list.length){ clearSess(); return alert('上次的题目已失效，无法继续'); }
+  curPrefix = s.p;
+  queue = list;
+  qi = Math.min(s.qi || 0, list.length - 1);
+  document.getElementById(curPrefix + 'ModeCard').style.display = 'none';
+  document.getElementById(curPrefix + 'DoneCard').style.display = 'none';
+  document.getElementById(curPrefix + 'QuizCard').style.display = 'block';
+  showQ();
+  if(s.answered && s.sel && s.sel.length){
+    sel = s.sel.slice();
+    [...document.getElementById(curPrefix + 'Opts').children].forEach((d,i)=>{ d.classList.toggle('sel', sel.includes(i)); });
+    const ok = JSON.stringify(sel.slice().sort()) === JSON.stringify(cur.answer.slice().sort());
+    answered = true;
+    paintAnswered(curPrefix, ok);
+  }
+}
+
 function refreshErrStats(){
   document.getElementById('errTotal').textContent = errPool().length;
 }
@@ -741,6 +806,7 @@ function renderList(){
 buildDims();
 refreshStats();
 refreshErrList();
+refreshResume();
 </script>
 </body>
 </html>
